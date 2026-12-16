@@ -38,7 +38,7 @@ Deno.serve(async req => {
   if(req.method==="OPTIONS") return new Response("ok",{headers:cors});
   if(req.method!=="POST") return json({error:"Method not allowed"},405);
   try {
-    const url=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),secret=Deno.env.get("EXAM_PORTAL_TICKET_SECRET");
+    const url=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("EXAM_PORTAL_SERVICE_ROLE_KEY"),secret=Deno.env.get("EXAM_PORTAL_TICKET_SECRET");
     if(!url||!key||!secret||secret.length<32) return json({error:"Server secrets belum dikonfigurasi."},500);
     const db=createClient(url,key);
     const body=await req.json();
