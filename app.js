@@ -3,7 +3,7 @@
 const cfg=window.EXAM_PORTAL_CONFIG||{},$=id=>document.getElementById(id);
 const configured=cfg.SUPABASE_URL&&cfg.SUPABASE_ANON_KEY&&!String(cfg.SUPABASE_URL).includes("TEMPEL_")&&!String(cfg.SUPABASE_ANON_KEY).includes("TEMPEL_");
 const sb=configured&&window.supabase?window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY):null;
-let actor=null,page="overview",ticket=null;
+let actor=null,page="overview",ticket=null,preTicket=null,examState=null,examTimer=null,submitting=false;
 const note=(s,ok=false)=>{ $("notice").textContent=s;$("notice").style.color=ok?"#16804a":"#b54747"; };
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const menus={admin:[["overview","Ringkasan"],["questions","Bank Soal"],["exams","Manajemen Ujian"],["participants","Peserta"],["sessions","Sesi & Token"],["results","Hasil Ujian"]],guru:[["overview","Ringkasan"],["questions","Bank Soal"],["exams","Ujian Saya"],["sessions","Sesi & Token"],["results","Hasil Ujian"]]};
@@ -25,16 +25,83 @@ async function loginManager(){
 }
 async function loginStudent(){
  if(!configured)return note("Konfigurasi Supabase belum benar.");
- const participant_number=$("participant-number").value.trim(),token=$("session-token").value.trim();
- if(!participant_number||!token)return note("Isi nomor peserta dan token sesi.");
+ const participant_number=$("participant-number").value.trim(),tokenValue=$("session-token").value.trim();
+ if(!participant_number||!tokenValue)return note("Isi nomor peserta dan token sesi.");
  $("student-submit").disabled=true;
  try{
-  const r=await fetch(cfg.SUPABASE_URL+"/functions/v1/exam-student",{method:"POST",headers:{"Content-Type":"application/json","apikey":cfg.SUPABASE_ANON_KEY},body:JSON.stringify({action:"start",participant_number,token})});
+  const r=await fetch(cfg.SUPABASE_URL+"/functions/v1/exam-student",{method:"POST",headers:{"Content-Type":"application/json","apikey":cfg.SUPABASE_ANON_KEY},body:JSON.stringify({action:"start",participant_number,token:tokenValue})});
   const d=await r.json();if(!r.ok)throw new Error(d.error||"Gagal memverifikasi peserta.");
-  actor={kind:"student",name:d.participant_name||participant_number};ticket=d.ticket;showWorkspace();
-  $("manager-area").hidden=true;$("student-area").hidden=false;
-  $("exam-content").innerHTML='<div class="notice-box"><b>Identitas peserta terverifikasi.</b><p>Server ujian saat ini baru menyediakan verifikasi dan pembuatan percobaan. Fungsi memuat soal, menyimpan jawaban, dan mengumpulkan ujian belum tersedia di Edge Function, jadi ujian belum dapat dimulai.</p></div>';
+  actor={kind:"student",name:d.participant?.full_name||participant_number};preTicket=d.pre_ticket;ticket=null;examState={participant:d.participant,exam:d.exam,session:d.session};
+  showWorkspace();$("manager-area").hidden=true;$("student-area").hidden=false;renderInstructions();
  }catch(e){note(e.message);}finally{$("student-submit").disabled=false;}
+}
+async function studentRequest(action,extra={}){
+ const auth=action==="begin"?{pre_ticket:preTicket}:{ticket,...extra};
+ const r=await fetch(cfg.SUPABASE_URL+"/functions/v1/exam-student",{method:"POST",headers:{"Content-Type":"application/json","apikey":cfg.SUPABASE_ANON_KEY},body:JSON.stringify({action,...auth,...(action==="begin"?extra:{})})});
+ const d=await r.json();if(!r.ok)throw new Error(d.error||"Permintaan ujian gagal.");return d;
+}
+function renderInstructions(){
+ const p=examState.participant,e=examState.exam,s=examState.session;
+ $("exam-content").innerHTML='<div class="notice-box"><h2>Instruksi Ujian</h2><p>Periksa identitas sebelum memulai. Jika ada yang tidak sesuai, jangan lanjutkan dan hubungi pengelola.</p><div class="role-card"><b>Identitas Peserta</b><p><strong>Nama:</strong> '+esc(p.full_name)+'</p><p><strong>Nomor peserta:</strong> '+esc(p.participant_number)+'</p><p><strong>Kelas:</strong> '+esc(p.class_label||"-")+'</p></div><div class="role-card"><b>Informasi Ujian</b><p><strong>Ujian:</strong> '+esc(e.title)+'</p><p><strong>Mata pelajaran:</strong> '+esc(e.subject||"-")+'</p><p><strong>Sesi:</strong> '+esc(s.session_name||"-")+'</p><p><strong>Durasi:</strong> '+esc(e.duration_minutes)+' menit</p></div><h3>Tata tertib</h3><ol><li>Pastikan koneksi internet stabil.</li><li>Waktu mulai dihitung setelah tombol Mulai Ujian ditekan.</li><li>Jawaban disimpan saat dipilih atau diketik.</li><li>Jika waktu habis, jawaban yang tersimpan akan dikumpulkan otomatis.</li><li>Jangan menutup halaman selama ujian berlangsung.</li></ol><button class="primary" id="begin-exam">MULAI UJIAN</button></div>';
+ $("begin-exam").onclick=beginExam;
+}
+async function beginExam(){
+ const b=$("begin-exam");b.disabled=true;b.textContent="Menyiapkan ujian...";
+ try{
+  const started=await studentRequest("begin");ticket=started.ticket;
+  const d=await studentRequest("load");if(d.submitted){showSubmitted(d);return;}
+  examState.exam=d.exam;examState.questions=d.questions||[];examState.deadline=Number(d.deadline);examState.answers={};
+  (d.answers||[]).forEach(a=>examState.answers[a.question_id]={answer_text:a.answer_text||"",is_marked_for_review:!!a.is_marked_for_review});
+  examState.index=0;examState.saving=false;renderExam();startExamTimer();
+ }catch(e){b.disabled=false;b.textContent="MULAI UJIAN";alert(e.message);}
+}
+function startExamTimer(){
+ if(examTimer)clearInterval(examTimer);
+ const tick=()=>{
+  const left=Math.max(0,Math.ceil((examState.deadline-Date.now())/1000));
+  const h=String(Math.floor(left/3600)).padStart(2,"0"),m=String(Math.floor(left%3600/60)).padStart(2,"0"),s=String(left%60).padStart(2,"0");
+  const el=$("exam-countdown");if(el)el.textContent=h+":"+m+":"+s;
+  if(left<=0){clearInterval(examTimer);examTimer=null;finishExam(true);}
+ };
+ tick();examTimer=setInterval(tick,1000);
+}
+function renderExam(){
+ const qs=examState.questions||[],i=examState.index,q=qs[i];
+ if(!qs.length){$("exam-content").innerHTML='<div class="notice-box">Belum ada soal yang ditambahkan ke ujian ini. Hubungi pengelola.</div>';return;}
+ const saved=examState.answers[q.id]||{answer_text:"",is_marked_for_review:false};
+ const nav=qs.map((item,n)=>{const a=examState.answers[item.id],done=!!(a&&a.answer_text);return '<button class="outline '+(n===i?'selected':'')+'" data-q="'+n+'" style="min-width:42px;margin:3px">'+(n+1)+(a?.is_marked_for_review?' ⚑':'')+(done?' •':'')+'</button>';}).join("");
+ let answer="";
+ if(q.question_type==="multiple_choice"){
+  const opts=Array.isArray(q.options)?q.options:[];
+  answer='<div class="answer-options">'+opts.slice(0,4).map((v,n)=>'<label class="role-card" style="display:block;margin:8px 0"><input type="radio" name="student-answer" value="'+String.fromCharCode(65+n)+'" '+(saved.answer_text===String.fromCharCode(65+n)?'checked':'')+'> <b>'+String.fromCharCode(65+n)+'.</b> '+esc(v)+'</label>').join("")+'</div>';
+ }else{
+  answer='<label>Jawaban kamu</label><textarea id="essay-answer" rows="6" placeholder="Ketik jawaban di sini...">'+esc(saved.answer_text)+'</textarea>';
+ }
+ $("exam-content").innerHTML='<div class="role-card" style="display:flex;justify-content:space-between;align-items:center"><b>'+esc(examState.exam.title)+'</b><div><small>SISA WAKTU</small><h2 id="exam-countdown">--:--:--</h2></div></div><div class="role-card"><b>Navigasi Soal</b><div style="margin-top:10px">'+nav+'</div></div><div class="role-card"><p>Soal '+(i+1)+' dari '+qs.length+' · '+esc(q.points)+' poin</p><h3>'+esc(q.question_text)+'</h3>'+(q.image_url?'<img src="'+esc(q.image_url)+'" alt="Gambar soal" style="max-width:100%;border-radius:12px">':'')+answer+'<p id="save-status" class="muted">Jawaban tersimpan otomatis saat diubah.</p><button class="outline" id="mark-review">'+(saved.is_marked_for_review?'Batalkan tanda ragu':'Tandai ragu-ragu')+'</button></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="outline" id="prev-question" '+(i===0?'disabled':'')+'>Sebelumnya</button><button class="primary" id="next-question" '+(i===qs.length-1?'disabled':'')+'>Selanjutnya</button><button class="outline" id="submit-exam">Selesai Ujian</button></div>';
+ $("exam-content").querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{examState.index=Number(b.dataset.q);renderExam();});
+ $("prev-question").onclick=()=>{examState.index--;renderExam();};$("next-question").onclick=()=>{examState.index++;renderExam();};
+ $("mark-review").onclick=async()=>{const current=examState.answers[q.id]||{answer_text:""};current.is_marked_for_review=!current.is_marked_for_review;examState.answers[q.id]=current;await saveStudentAnswer(q.id,current.answer_text,current.is_marked_for_review);renderExam();};
+ $("submit-exam").onclick=()=>finishExam(false);
+ $("exam-content").querySelectorAll('input[name="student-answer"]').forEach(el=>el.onchange=()=>{const current=examState.answers[q.id]||{};current.answer_text=el.value;examState.answers[q.id]=current;saveStudentAnswer(q.id,current.answer_text,!!current.is_marked_for_review);});
+ const essay=$("essay-answer");if(essay)essay.oninput=()=>{const current=examState.answers[q.id]||{};current.answer_text=essay.value;examState.answers[q.id]=current;saveStudentAnswer(q.id,current.answer_text,!!current.is_marked_for_review);};
+}
+async function saveStudentAnswer(questionId,answerText,marked){
+ const status=$("save-status");if(status)status.textContent="Menyimpan jawaban...";
+ try{await studentRequest("save",{question_id:questionId,answer_text:answerText,is_marked_for_review:marked});if(status)status.textContent="Jawaban tersimpan.";}
+ catch(e){if(status)status.textContent="Gagal menyimpan: "+e.message;if(/waktu|dikumpulkan|submit/i.test(e.message))finishExam(true);}
+}
+async function finishExam(auto){
+ if(submitting||!ticket)return;submitting=true;
+ if(examTimer){clearInterval(examTimer);examTimer=null;}
+ const btn=$("submit-exam");if(btn){btn.disabled=true;btn.textContent="Mengumpulkan...";}
+ try{const d=await studentRequest("submit");showSubmitted(d,auto||d.auto_submitted);}
+ catch(e){submitting=false;alert("Gagal mengumpulkan: "+e.message);if(Date.now()<examState.deadline)startExamTimer();}
+}
+function showSubmitted(data,auto=false){
+ if(examTimer){clearInterval(examTimer);examTimer=null;}
+ const msg=auto?"Waktu ujian telah habis. Jawaban yang tersimpan sudah dikumpulkan otomatis.":"Jawaban ujian berhasil dikumpulkan.";
+ $("exam-content").innerHTML='<div class="notice-box"><h2>Ujian Selesai</h2><p>'+msg+'</p><p>Terima kasih, '+esc(examState.participant?.full_name||actor.name)+'.</p><b>Status: Terkumpul</b></div>';
+ submitting=true;
 }
 function showWorkspace(){
  $("login-panel").hidden=true;$("workspace").hidden=false;$("welcome").textContent="Halo, "+actor.name;
@@ -42,7 +109,7 @@ function showWorkspace(){
  $("role-description").textContent=actor.kind==="student"?"Portal peserta ujian.":"Kelola bank soal dan pelaksanaan ujian.";
  $("manager-area").hidden=actor.kind!=="manager";$("student-area").hidden=actor.kind!=="student";
 }
-async function logout(){if(sb)await sb.auth.signOut();actor=null;ticket=null;$("workspace").hidden=true;$("login-panel").hidden=false;note("");}
+async function logout(){if(examTimer)clearInterval(examTimer);examTimer=null;if(sb)await sb.auth.signOut();actor=null;ticket=null;preTicket=null;examState=null;submitting=false;$("workspace").hidden=true;$("login-panel").hidden=false;note("");}
 function shell(title,sub,body,action=""){return '<div class="workspace-head"><div><p class="eyebrow">PENGELOLAAN UJIAN</p><h2>'+title+'</h2><p class="muted">'+sub+'</p></div></div>'+action+body;}
 function nav(){return '<div class="portal-nav">'+menus[actor.role].map(([id,label])=>'<button class="outline nav-btn '+(page===id?'selected':'')+'" data-page="'+id+'">'+label+'</button>').join("")+'</div>';}
 async function rows(table,select="*"){const sortColumn=table==="exam_portal_attempts"?"started_at":"created_at";const {data,error}=await sb.from(table).select(select).order(sortColumn,{ascending:false});if(error)throw error;return data||[];}
