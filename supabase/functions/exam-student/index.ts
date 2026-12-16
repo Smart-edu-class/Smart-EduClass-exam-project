@@ -94,7 +94,8 @@ Deno.serve(async req => {
     if(!claims.attempt_id) return json({error:"Tiket pengerjaan tidak valid."},401);
     const {data:attempt,error:aErr}=await db.from("exam_portal_attempts").select("id,session_id,participant_id,started_at,submitted_at,status,objective_score,essay_score,total_score")
       .eq("id",claims.attempt_id).eq("session_id",claims.session_id).eq("participant_id",claims.participant_id).single();
-    if(aErr||!attempt) return json({error:"Percobaan ujian tidak ditemukan."},401);
+    if(aErr) { console.error("attempt_lookup_failed", {message:aErr.message, code:aErr.code, details:aErr.details, hint:aErr.hint, attempt_id:claims.attempt_id, session_id:claims.session_id}); return json({error:"Gagal memeriksa percobaan ujian. Periksa log pengelola."},500); }
+    if(!attempt) { console.warn("attempt_not_found", {attempt_id:claims.attempt_id, session_id:claims.session_id}); return json({error:"Percobaan ujian tidak ditemukan."},401); }
     const {data:session,error:sErr}=await db.from("exam_portal_sessions").select("id,exam_id,ends_at,is_active").eq("id",attempt.session_id).single();
     if(sErr||!session) return json({error:"Sesi ujian tidak ditemukan."},400);
     const {data:exam,error:eErr}=await db.from("exam_portal_exams").select("id,title,description,subject,duration_minutes,show_result").eq("id",session.exam_id).single();
@@ -155,6 +156,7 @@ Deno.serve(async req => {
     }
     return json({error:"Aksi tidak dikenal."},400);
   } catch(e) {
+    console.error("exam_student_unhandled_error", {message:e instanceof Error?e.message:String(e), stack:e instanceof Error?e.stack:undefined});
     return json({error:e instanceof Error?e.message:"Terjadi kesalahan server."},500);
   }
 });
