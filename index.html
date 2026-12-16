@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#102b55">
+  <title>SMART EDU CLASS — Exam Portal</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<header><div class="brand"><span class="mark">SE</span><div><b>SMART EDU CLASS</b><small>EXAM PORTAL</small></div></div><span class="tag">UJIAN ONLINE</span></header>
+<main>
+  <section class="hero"><p class="eyebrow">LEARNING • ASSESSMENT • GROWTH</p><h1>Ujian lebih teratur.<br><em>Belajar lebih terukur.</em></h1><p>Portal ujian khusus SMART EDU CLASS.</p></section>
+  <section class="panel" id="login-panel">
+    <div class="tabs"><button class="tab active" data-tab="manager">Pengelola</button><button class="tab" data-tab="student">Siswa</button></div>
+    <div id="manager-login">
+      <h2>Masuk Pengelola</h2><p class="muted">Gunakan akun Supabase Admin atau Guru yang sudah didaftarkan.</p>
+      <label>Email</label><input id="manager-email" type="email" placeholder="email@contoh.com" autocomplete="username">
+      <label>Kata sandi</label><input id="manager-password" type="password" placeholder="Kata sandi" autocomplete="current-password">
+      <button class="primary" id="manager-submit">Masuk sebagai pengelola</button>
+    </div>
+    <div id="student-login" hidden>
+      <h2>Masuk Peserta</h2><p class="muted">Masukkan nomor peserta dan token sesi dari pengelola.</p>
+      <label>Nomor peserta</label><input id="participant-number" placeholder="Contoh: SEC2026001">
+      <label>Token sesi</label><input id="session-token" placeholder="Token ujian">
+      <button class="primary" id="student-submit">Masuk ujian</button>
+    </div>
+    <p id="notice" role="status"></p>
+  </section>
+  <section class="panel" id="workspace" hidden>
+    <div class="workspace-head"><div><p class="eyebrow">DASHBOARD</p><h2 id="welcome">Selamat datang</h2></div><button class="outline" id="logout">Keluar</button></div>
+    <div class="role-card"><b id="role-name">Pengelola</b><p id="role-description">Akses portal ujian.</p></div>
+    <div id="manager-area">
+      <h3>Area pengelola</h3>
+      <p class="muted">Login dan verifikasi peran sudah terhubung. Modul bank soal, pembuatan ujian, jadwal, sesi/token, dan hasil akan diaktifkan setelah struktur kolom database portal diverifikasi.</p>
+      <div class="notice-box">Akun yang berhasil login harus terdaftar di tabel <code>exam_portal_managers</code>.</div>
+    </div>
+    <div id="student-area" hidden>
+      <h3>Ruang ujian</h3><p class="muted">Sesi peserta berhasil diautentikasi. Pemanggilan daftar soal dan penyimpanan jawaban dilakukan melalui Edge Function.</p>
+      <div id="exam-content"></div>
+    </div>
+  </section>
+</main>
+<footer>© SMART EDU CLASS • Exam Portal</footer>
+</body></html>
