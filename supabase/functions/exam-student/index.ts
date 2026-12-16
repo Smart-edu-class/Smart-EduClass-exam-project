@@ -112,7 +112,18 @@ Deno.serve(async req => {
       if(ansErr) throw ansErr;
       const answerMap=new Map((answers||[]).map((x:any)=>[x.question_id,String(x.answer_text||"").trim().toUpperCase()]));
       let objective=0;
-      for(const q of keys||[]) if(q.question_type==="multiple_choice"&&answerMap.get(q.id)===String(q.answer_key||"").trim().toUpperCase()) objective+=Number(q.points)||0;
+      for(const q of keys||[]) {
+        if(q.question_type!=="multiple_choice") continue;
+        const answer=answerMap.get(q.id);
+        const correct=answer!==undefined && answer===String(q.answer_key||"").trim().toUpperCase();
+        const awarded=correct?(Number(q.points)||0):0;
+        if(correct) objective+=awarded;
+        if(answer!==undefined) {
+          const {error:gradeErr}=await db.from("exam_portal_answers").update({is_correct:correct,awarded_points:awarded})
+            .eq("attempt_id",attempt.id).eq("question_id",q.id);
+          if(gradeErr) throw gradeErr;
+        }
+      }
       const {error:uErr}=await db.from("exam_portal_attempts").update({status:"submitted",submitted_at:new Date().toISOString(),objective_score:objective,essay_score:0,total_score:objective}).eq("id",attempt.id).eq("status","in_progress");
       if(uErr) throw uErr;
       return {objective_score:objective,essay_score:0,total_score:objective};
