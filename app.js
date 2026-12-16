@@ -45,7 +45,7 @@ function showWorkspace(){
 async function logout(){if(sb)await sb.auth.signOut();actor=null;ticket=null;$("workspace").hidden=true;$("login-panel").hidden=false;note("");}
 function shell(title,sub,body,action=""){return '<div class="workspace-head"><div><p class="eyebrow">PENGELOLAAN UJIAN</p><h2>'+title+'</h2><p class="muted">'+sub+'</p></div></div>'+action+body;}
 function nav(){return '<div class="portal-nav">'+menus[actor.role].map(([id,label])=>'<button class="outline nav-btn '+(page===id?'selected':'')+'" data-page="'+id+'">'+label+'</button>').join("")+'</div>';}
-async function rows(table,select="*"){const {data,error}=await sb.from(table).select(select).order("created_at",{ascending:false});if(error)throw error;return data||[];}
+async function rows(table,select="*"){const sortColumn=table==="exam_portal_attempts"?"started_at":"created_at";const {data,error}=await sb.from(table).select(select).order(sortColumn,{ascending:false});if(error)throw error;return data||[];}
 function table(headers,items,render){return '<div class="table-wrap"><table class="data-table"><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join("")+'</tr></thead><tbody>'+(items.length?items.map(render).join(""):'<tr><td colspan="'+headers.length+'" class="empty-row">Belum ada data.</td></tr>')+'</tbody></table></div>';}
 async function render(){
  const area=$("manager-area");area.innerHTML=nav()+'<div id="manager-page"></div>';
