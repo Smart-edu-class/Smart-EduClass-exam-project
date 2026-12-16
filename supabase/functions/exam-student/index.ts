@@ -126,7 +126,7 @@ Deno.serve(async req => {
       if(linkErr||!link) return json({error:"Soal tidak termasuk dalam ujian ini."},400);
       const {data:question,error:qErr}=await db.from("exam_portal_questions").select("question_type,options").eq("id",questionId).single();
       if(qErr||!question) return json({error:"Soal tidak ditemukan."},400);
-      if(question.question_type==="multiple_choice"&&!["A","B","C","D"].includes(answerText.toUpperCase())) return json({error:"Pilihan jawaban tidak valid."},400);
+      if(question.question_type==="multiple_choice"&&answerText!==""&&!["A","B","C","D"].includes(answerText.toUpperCase())) return json({error:"Pilihan jawaban tidak valid."},400);
       const row={answer_text:answerText,is_marked_for_review:marked,saved_at:new Date().toISOString()};
       const {data:old,error:oldErr}=await db.from("exam_portal_answers").select("id").eq("attempt_id",attempt.id).eq("question_id",questionId).maybeSingle();
       if(oldErr) throw oldErr;
