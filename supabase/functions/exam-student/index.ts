@@ -27,7 +27,7 @@ async function verifyTicket(ticket:string,secret:string) {
   if(diff!==0) throw new Error("Tiket ujian tidak valid.");
   let claims:any;
   try{claims=JSON.parse(atob(payload));}catch{throw new Error("Tiket ujian rusak.");}
-  if(!claims.participant_id||!claims.session_id||!claims.attempt_id||Date.now()>claims.exp) throw new Error("Tiket ujian kedaluwarsa.");
+  if(!claims.participant_id||!claims.session_id||Date.now()>claims.exp) throw new Error("Tiket ujian kedaluwarsa.");
   return claims;
 }
 function deadlineOf(startedAt:string,duration:number,sessionEnd:string) {
@@ -59,13 +59,25 @@ Deno.serve(async req => {
         .select("id,title,description,subject,duration_minutes,status")
         .eq("id",session.exam_id).eq("status","published").single();
       if(eErr||!exam) return json({error:"Ujian belum diterbitkan atau tidak tersedia."},400);
-      const {data:attempt,error:aErr}=await db.rpc("exam_portal_create_attempt",{p_session_id:session.id,p_participant_id:participant.id});
-      if(aErr) return json({error:aErr.message},400);
-      const payload=btoa(JSON.stringify({participant_id:participant.id,session_id:session.id,attempt_id:attempt,exp:Date.now()+4*60*60*1000}));
-      return json({ok:true,participant:{full_name:participant.full_name,participant_number:participant.participant_number,class_label:participant.class_label},exam,session:{session_name:session.session_name,starts_at:session.starts_at,ends_at:session.ends_at},attempt_id:attempt,ticket:payload+"."+await sign(payload,secret)});
+      const payload=btoa(JSON.stringify({stage:"pre",participant_id:participant.id,session_id:session.id,exp:Date.now()+30*60*1000}));
+      return json({ok:true,participant:{full_name:participant.full_name,participant_number:participant.participant_number,class_label:participant.class_label},exam,session:{session_name:session.session_name,starts_at:session.starts_at,ends_at:session.ends_at},pre_ticket:payload+"."+await sign(payload,secret)});
     }
 
+    if(body.action==="begin") {
+      const pre=await verifyTicket(String(body.pre_ticket||""),secret);
+      if(pre.stage!=="pre") return json({error:"Tiket instruksi tidak valid."},401);
+      const now=new Date().toISOString();
+      const {data:session,error:sessionErr}=await db.from("exam_portal_sessions").select("id,exam_id,ends_at,is_active").eq("id",pre.session_id).eq("is_active",true).lte("starts_at",now).gte("ends_at",now).single();
+      if(sessionErr||!session) return json({error:"Sesi ujian sudah berakhir atau tidak aktif."},400);
+      const {data:exam,error:examErr}=await db.from("exam_portal_exams").select("id,status").eq("id",session.exam_id).eq("status","published").single();
+      if(examErr||!exam) return json({error:"Ujian belum diterbitkan."},400);
+      const {data:attempt,error:aErr}=await db.rpc("exam_portal_create_attempt",{p_session_id:session.id,p_participant_id:pre.participant_id});
+      if(aErr) return json({error:aErr.message},400);
+      const payload=btoa(JSON.stringify({participant_id:pre.participant_id,session_id:pre.session_id,attempt_id:attempt,exp:Date.now()+4*60*60*1000}));
+      return json({ok:true,attempt_id:attempt,ticket:payload+"."+await sign(payload,secret)});
+    }
     const claims=await verifyTicket(String(body.ticket||""),secret);
+    if(!claims.attempt_id) return json({error:"Tiket pengerjaan tidak valid."},401);
     const {data:attempt,error:aErr}=await db.from("exam_portal_attempts").select("id,session_id,participant_id,started_at,submitted_at,status,objective_score,essay_score,total_score")
       .eq("id",claims.attempt_id).eq("session_id",claims.session_id).eq("participant_id",claims.participant_id).single();
     if(aErr||!attempt) return json({error:"Percobaan ujian tidak ditemukan."},401);
