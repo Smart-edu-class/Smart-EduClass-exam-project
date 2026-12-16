@@ -49,7 +49,14 @@ Deno.serve(async req => {
       const {data:participant,error:pErr}=await db.from("exam_portal_participants")
         .select("id,participant_number,full_name,class_label,is_active")
         .eq("participant_number",participantNumber).maybeSingle();
-      if(pErr||!participant||!participant.is_active) return json({error:"Data peserta tidak ditemukan atau tidak aktif."},401);
+      if(pErr) {
+        console.error("participant_lookup_failed", {message:pErr.message, code:pErr.code, details:pErr.details, hint:pErr.hint});
+        return json({error:"Terjadi gangguan saat memeriksa data peserta. Periksa log pengelola."},500);
+      }
+      if(!participant||!participant.is_active) {
+        console.warn("participant_not_found_or_inactive", {found:!!participant, active:participant?.is_active===true});
+        return json({error:"Data peserta tidak ditemukan atau tidak aktif."},401);
+      }
       const now=new Date().toISOString();
       const {data:session,error:sErr}=await db.from("exam_portal_sessions")
         .select("id,exam_id,session_name,token_hash,starts_at,ends_at,is_active")
