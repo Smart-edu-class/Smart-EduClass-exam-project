@@ -84,13 +84,48 @@ async function render(){
  }catch(e){host.innerHTML='<div class="notice-box">Gagal memuat data: '+esc(e.message)+'</div>';}
 }
 async function addQuestion(){
- const type=prompt("Jenis soal: multiple_choice atau essay","multiple_choice");if(!type)return;
- const question_text=prompt("Tulis pertanyaan:");if(!question_text)return;
- let options=null,answer_key=null;
- if(type==="multiple_choice"){const a=prompt("Pilihan A:")||"",b=prompt("Pilihan B:")||"",c=prompt("Pilihan C:")||"",d=prompt("Pilihan D:")||"";options={A:a,B:b,C:c,D:d};answer_key=(prompt("Kunci jawaban (A/B/C/D):","A")||"A").toUpperCase();}
+ const type=prompt("Jenis soal: multiple_choice atau essay","multiple_choice");
+ if(!type)return;
+ if(!["multiple_choice","essay"].includes(type)){
+  return alert("Jenis soal tidak valid.");
+ }
+ const question_text=prompt("Tulis pertanyaan:");
+ if(!question_text)return;
+ let options=[],answer_key=null;
+ if(type==="multiple_choice"){
+  const a=prompt("Pilihan A:");
+  if(!a)return alert("Pilihan A wajib diisi.");
+  const b=prompt("Pilihan B:");
+  if(!b)return alert("Pilihan B wajib diisi.");
+  const c=prompt("Pilihan C:");
+  if(!c)return alert("Pilihan C wajib diisi.");
+  const d=prompt("Pilihan D:");
+  if(!d)return alert("Pilihan D wajib diisi.");
+  options=[a,b,c,d];
+  answer_key=(prompt("Kunci jawaban (A/B/C/D):","A")||"A").toUpperCase();
+  if(!["A","B","C","D"].includes(answer_key)){
+   return alert("Kunci jawaban harus A, B, C, atau D.");
+  }
+ }
  const points=Number(prompt("Poin soal","1")||1);
- const {error}=await sb.from("exam_portal_questions").insert({owner_user_id:(await sb.auth.getUser()).data.user.id,question_type:type,question_text,options,answer_key,points});
- if(error)alert(error.message);else render();
+ if(!Number.isFinite(points)||points<=0){
+  return alert("Poin harus lebih dari 0.");
+ }
+ const {data:userData,error:userError}=await sb.auth.getUser();
+ if(userError||!userData.user)return alert("Sesi login berakhir. Silakan login kembali.");
+ const {error}=await sb.from("exam_portal_questions").insert({
+  owner_user_id:userData.user.id,
+  question_type:type,
+  question_text,
+  options,
+  answer_key,
+  points
+ });
+ if(error)alert(error.message);
+ else{
+  alert("Soal berhasil disimpan!");
+  await render();
+ }
 }
 async function addExam(){
  const title=prompt("Judul ujian:");if(!title)return;const subject=prompt("Mata pelajaran:")||"Umum",duration_minutes=Number(prompt("Durasi (menit):","60")||60);
