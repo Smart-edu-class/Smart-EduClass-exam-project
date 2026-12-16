@@ -257,7 +257,7 @@ async function addSession(exams){
  const ends_at=prompt("Waktu selesai (ISO 8601). Default: 2 jam dari sekarang",defaultEnd);if(!ends_at)return;
  const startMs=Date.parse(starts_at),endMs=Date.parse(ends_at);
  if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)return alert("Waktu sesi tidak valid. Pastikan waktu selesai setelah waktu mulai.");
- const token=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,"0")).join("").toUpperCase();
+ let token="";while(token.length<6){for(const b of crypto.getRandomValues(new Uint8Array(12))){if(b<250){token+=String(b%10);if(token.length===6)break;}}}
  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
  const token_hash=[...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,"0")).join("");
  const {error}=await sb.from("exam_portal_sessions").insert({exam_id:exams[n].id,session_name,starts_at:new Date(startMs).toISOString(),ends_at:new Date(endMs).toISOString(),token_hash,is_active:true});
