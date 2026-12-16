@@ -1,49 +1,115 @@
 (() => {
-  const cfg = window.EXAM_PORTAL_CONFIG || {};
-  const $ = id => document.getElementById(id);
-  const note = (msg, good=false) => { $("notice").textContent=msg; $("notice").style.color=good?"#16804a":"#b54747"; };
-  let sb=null, currentUser=null;
-  const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY &&
-    !cfg.SUPABASE_URL.includes("TEMPEL_") && !cfg.SUPABASE_ANON_KEY.includes("TEMPEL_");
-  if (configured && window.supabase) sb=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY);
-  document.querySelectorAll(".tab").forEach(btn=>btn.addEventListener("click",()=>{
-    document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===btn));
-    $("manager-login").hidden=btn.dataset.tab!=="manager";
-    $("student-login").hidden=btn.dataset.tab!=="student"; note("");
-  }));
-  $("manager-submit").addEventListener("click", async()=>{
-    if(!sb) return note("Konfigurasi Supabase belum diisi di config.js.");
-    const email=$("manager-email").value.trim(), password=$("manager-password").value;
-    if(!email||!password) return note("Isi email dan kata sandi.");
-    $("manager-submit").disabled=true;
-    const {data,error}=await sb.auth.signInWithPassword({email,password});
-    $("manager-submit").disabled=false;
-    if(error) return note(error.message);
-    const {data:manager,error:roleError}=await sb.from("exam_portal_managers").select("manager_role,display_name").eq("user_id",data.user.id).maybeSingle();
-    if(roleError||!manager){await sb.auth.signOut();return note("Akun belum terdaftar sebagai pengelola portal ujian.");}
-    currentUser={kind:"manager",name:manager.display_name,role:manager.manager_role};
-    showWorkspace();
-  });
-  $("student-submit").addEventListener("click",async()=>{
-    if(!cfg.SUPABASE_URL||cfg.SUPABASE_URL.includes("TEMPEL_")) return note("Konfigurasi Supabase belum diisi di config.js.");
-    const participant_number=$("participant-number").value.trim(), token=$("session-token").value.trim();
-    if(!participant_number||!token) return note("Isi nomor peserta dan token sesi.");
-    note("Memeriksa token sesi...",true);
-    try{
-      const response=await fetch(cfg.SUPABASE_URL+"/functions/v1/exam-student",{method:"POST",headers:{"Content-Type":"application/json","apikey":cfg.SUPABASE_ANON_KEY},body:JSON.stringify({action:"start",participant_number,token})});
-      const result=await response.json();
-      if(!response.ok) throw new Error(result.error||"Login peserta gagal.");
-      currentUser={kind:"student",name:result.participant_name||participant_number, ticket:result.ticket};
-      showWorkspace();
-    }catch(e){note(e.message);}
-  });
-  function showWorkspace(){
-    $("login-panel").hidden=true;$("workspace").hidden=false;
-    $("welcome").textContent="Halo, "+currentUser.name;
-    $("role-name").textContent=currentUser.role==="admin"?"Admin":currentUser.role==="guru"?"Guru":"Peserta ujian";
-    $("role-description").textContent=currentUser.kind==="student"?"Akun peserta berhasil diverifikasi.":"Akses pengelola berhasil diverifikasi.";
-    $("manager-area").hidden=currentUser.kind!=="manager";$("student-area").hidden=currentUser.kind!=="student";
+"use strict";
+const cfg=window.EXAM_PORTAL_CONFIG||{},$=id=>document.getElementById(id);
+const configured=cfg.SUPABASE_URL&&cfg.SUPABASE_ANON_KEY&&!String(cfg.SUPABASE_URL).includes("TEMPEL_")&&!String(cfg.SUPABASE_ANON_KEY).includes("TEMPEL_");
+const sb=configured&&window.supabase?window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY):null;
+let actor=null,page="overview",ticket=null;
+const note=(s,ok=false)=>{ $("notice").textContent=s;$("notice").style.color=ok?"#16804a":"#b54747"; };
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const menus={admin:[["overview","Ringkasan"],["questions","Bank Soal"],["exams","Manajemen Ujian"],["participants","Peserta"],["sessions","Sesi & Token"],["results","Hasil Ujian"]],guru:[["overview","Ringkasan"],["questions","Bank Soal"],["exams","Ujian Saya"],["sessions","Sesi & Token"],["results","Hasil Ujian"]]};
+document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));$("manager-login").hidden=b.dataset.tab!=="manager";$("student-login").hidden=b.dataset.tab!=="student";note("");}));
+$("manager-submit").addEventListener("click",loginManager);
+$("student-submit").addEventListener("click",loginStudent);
+$("logout").addEventListener("click",logout);
+async function loginManager(){
+ if(!sb)return note("Konfigurasi Supabase belum benar.");
+ const email=$("manager-email").value.trim(),password=$("manager-password").value;
+ if(!email||!password)return note("Isi email dan kata sandi.");
+ $("manager-submit").disabled=true;
+ try{
+  const {data,error}=await sb.auth.signInWithPassword({email,password});if(error)throw error;
+  const {data:m,error:e}=await sb.from("exam_portal_managers").select("manager_role,display_name").eq("user_id",data.user.id).maybeSingle();
+  if(e||!m||!["admin","guru"].includes(m.manager_role)){await sb.auth.signOut();throw new Error("Akun belum terdaftar sebagai Admin/Guru pengelola portal.");}
+  actor={kind:"manager",role:m.manager_role,name:m.display_name||email};showWorkspace();await render();
+ }catch(e){note(e.message||"Gagal masuk.");}finally{$("manager-submit").disabled=false;}
+}
+async function loginStudent(){
+ if(!configured)return note("Konfigurasi Supabase belum benar.");
+ const participant_number=$("participant-number").value.trim(),token=$("session-token").value.trim();
+ if(!participant_number||!token)return note("Isi nomor peserta dan token sesi.");
+ $("student-submit").disabled=true;
+ try{
+  const r=await fetch(cfg.SUPABASE_URL+"/functions/v1/exam-student",{method:"POST",headers:{"Content-Type":"application/json","apikey":cfg.SUPABASE_ANON_KEY},body:JSON.stringify({action:"start",participant_number,token})});
+  const d=await r.json();if(!r.ok)throw new Error(d.error||"Gagal memverifikasi peserta.");
+  actor={kind:"student",name:d.participant_name||participant_number};ticket=d.ticket;showWorkspace();
+  $("manager-area").hidden=true;$("student-area").hidden=false;
+  $("exam-content").innerHTML='<div class="notice-box"><b>Identitas peserta terverifikasi.</b><p>Server ujian saat ini baru menyediakan verifikasi dan pembuatan percobaan. Fungsi memuat soal, menyimpan jawaban, dan mengumpulkan ujian belum tersedia di Edge Function, jadi ujian belum dapat dimulai.</p></div>';
+ }catch(e){note(e.message);}finally{$("student-submit").disabled=false;}
+}
+function showWorkspace(){
+ $("login-panel").hidden=true;$("workspace").hidden=false;$("welcome").textContent="Halo, "+actor.name;
+ $("role-name").textContent=actor.kind==="student"?"Peserta ujian":actor.role==="admin"?"Admin":"Guru";
+ $("role-description").textContent=actor.kind==="student"?"Portal peserta ujian.":"Kelola bank soal dan pelaksanaan ujian.";
+ $("manager-area").hidden=actor.kind!=="manager";$("student-area").hidden=actor.kind!=="student";
+}
+async function logout(){if(sb)await sb.auth.signOut();actor=null;ticket=null;$("workspace").hidden=true;$("login-panel").hidden=false;note("");}
+function shell(title,sub,body,action=""){return '<div class="workspace-head"><div><p class="eyebrow">PENGELOLAAN UJIAN</p><h2>'+title+'</h2><p class="muted">'+sub+'</p></div></div>'+action+body;}
+function nav(){return '<div class="portal-nav">'+menus[actor.role].map(([id,label])=>'<button class="outline nav-btn '+(page===id?'selected':'')+'" data-page="'+id+'">'+label+'</button>').join("")+'</div>';}
+async function rows(table,select="*"){const {data,error}=await sb.from(table).select(select).order("created_at",{ascending:false});if(error)throw error;return data||[];}
+function table(headers,items,render){return '<div class="table-wrap"><table class="data-table"><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join("")+'</tr></thead><tbody>'+(items.length?items.map(render).join(""):'<tr><td colspan="'+headers.length+'" class="empty-row">Belum ada data.</td></tr>')+'</tbody></table></div>';}
+async function render(){
+ const area=$("manager-area");area.innerHTML=nav()+'<div id="manager-page"></div>';
+ area.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",async()=>{page=b.dataset.page;await render();}));
+ const host=$("manager-page");
+ try{
+  if(page==="overview"){
+   const [q,e,p,s,a]=await Promise.all([rows("exam_portal_questions","id"),rows("exam_portal_exams","id"),rows("exam_portal_participants","id"),rows("exam_portal_sessions","id"),rows("exam_portal_attempts","id")]);
+   host.innerHTML=shell("Ringkasan","Pantau data portal ujian.",'<div class="role-card"><b>'+q.length+'</b> soal · <b>'+e.length+'</b> ujian · <b>'+p.length+'</b> peserta · <b>'+s.length+'</b> sesi · <b>'+a.length+'</b> percobaan</div>');
+  }else if(page==="questions"){
+   const d=await rows("exam_portal_questions");
+   host.innerHTML=shell("Bank Soal","Tambah dan kelola soal yang dibuat oleh akunmu.",'<button class="primary" id="add-question">＋ Tambah soal</button>'+table(["Soal","Jenis","Poin","Aksi"],d,x=>'<tr><td>'+esc(x.question_text)+'</td><td>'+esc(x.question_type)+'</td><td>'+esc(x.points)+'</td><td><button class="outline" data-remove="'+x.id+'" data-table="exam_portal_questions">Hapus</button></td></tr>'));
+   $("add-question").onclick=addQuestion;
+  }else if(page==="exams"){
+   const d=await rows("exam_portal_exams");
+   host.innerHTML=shell("Manajemen Ujian","Buat ujian dan atur durasi serta statusnya.",'<button class="primary" id="add-exam">＋ Buat ujian</button>'+table(["Judul","Mapel","Durasi","Status","Aksi"],d,x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.duration_minutes)+' menit</td><td>'+esc(x.status)+'</td><td><button class="outline" data-remove="'+x.id+'" data-table="exam_portal_exams">Hapus</button></td></tr>'));
+   $("add-exam").onclick=addExam;
+  }else if(page==="participants"){
+   const d=await rows("exam_portal_participants");
+   host.innerHTML=shell("Peserta","Daftarkan nomor peserta dan nama siswa.",'<button class="primary" id="add-participant">＋ Tambah peserta</button>'+table(["Nomor","Nama","Kelas","Aktif"],d,x=>'<tr><td>'+esc(x.participant_number)+'</td><td>'+esc(x.full_name)+'</td><td>'+esc(x.class_label)+'</td><td>'+ (x.is_active?"Ya":"Tidak")+'</td></tr>'));
+   $("add-participant").onclick=addParticipant;
+  }else if(page==="sessions"){
+   const d=await rows("exam_portal_sessions");
+   const exams=await rows("exam_portal_exams","id,title");
+   host.innerHTML=shell("Sesi & Token","Buat token akses untuk jadwal ujian.",'<button class="primary" id="add-session">＋ Buat sesi</button>'+table(["Nama sesi","ID ujian","Mulai","Selesai","Aktif"],d,x=>'<tr><td>'+esc(x.session_name)+'</td><td>'+esc(x.exam_id)+'</td><td>'+esc(x.starts_at)+'</td><td>'+esc(x.ends_at)+'</td><td>'+(x.is_active?"Ya":"Tidak")+'</td></tr>'));
+   $("add-session").onclick=()=>addSession(exams);
+  }else if(page==="results"){
+   const d=await rows("exam_portal_attempts");
+   host.innerHTML=shell("Hasil Ujian","Pantau percobaan dan nilai peserta.",table(["Peserta ID","Percobaan","Status","Objektif","Esai","Total"],d,x=>'<tr><td>'+esc(x.participant_id)+'</td><td>'+esc(x.id)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.objective_score)+'</td><td>'+esc(x.essay_score)+'</td><td>'+esc(x.total_score)+'</td></tr>'));
   }
-  $("logout").addEventListener("click",async()=>{if(sb) await sb.auth.signOut();currentUser=null;$("workspace").hidden=true;$("login-panel").hidden=false;note("");});
-  if(!configured) note("Isi URL dan anon key Supabase di config.js sebelum pengujian.");
+  host.querySelectorAll("[data-remove]").forEach(b=>b.onclick=async()=>{if(!confirm("Hapus data ini?"))return;const {error}=await sb.from(b.dataset.table).delete().eq("id",b.dataset.remove);if(error)alert(error.message);else render();});
+ }catch(e){host.innerHTML='<div class="notice-box">Gagal memuat data: '+esc(e.message)+'</div>';}
+}
+async function addQuestion(){
+ const type=prompt("Jenis soal: multiple_choice atau essay","multiple_choice");if(!type)return;
+ const question_text=prompt("Tulis pertanyaan:");if(!question_text)return;
+ let options=null,answer_key=null;
+ if(type==="multiple_choice"){const a=prompt("Pilihan A:")||"",b=prompt("Pilihan B:")||"",c=prompt("Pilihan C:")||"",d=prompt("Pilihan D:")||"";options={A:a,B:b,C:c,D:d};answer_key=(prompt("Kunci jawaban (A/B/C/D):","A")||"A").toUpperCase();}
+ const points=Number(prompt("Poin soal","1")||1);
+ const {error}=await sb.from("exam_portal_questions").insert({owner_user_id:(await sb.auth.getUser()).data.user.id,question_type:type,question_text,options,answer_key,points});
+ if(error)alert(error.message);else render();
+}
+async function addExam(){
+ const title=prompt("Judul ujian:");if(!title)return;const subject=prompt("Mata pelajaran:")||"Umum",duration_minutes=Number(prompt("Durasi (menit):","60")||60);
+ const description=prompt("Deskripsi (opsional):")||"";
+ const {error}=await sb.from("exam_portal_exams").insert({owner_user_id:(await sb.auth.getUser()).data.user.id,title,subject,duration_minutes,description,status:"draft",show_result:false});
+ if(error)alert(error.message);else render();
+}
+async function addParticipant(){
+ const participant_number=prompt("Nomor peserta:");if(!participant_number)return;const full_name=prompt("Nama lengkap:");if(!full_name)return;const class_label=prompt("Kelas:")||"";
+ const {error}=await sb.from("exam_portal_participants").insert({participant_number,full_name,class_label,is_active:true});
+ if(error)alert(error.message);else render();
+}
+async function addSession(exams){
+ if(!exams.length)return alert("Buat ujian terlebih dahulu.");
+ const choices=exams.map((x,i)=>(i+1)+". "+x.title).join("\n"),n=Number(prompt("Pilih nomor ujian:\n"+choices,"1"))-1;if(!exams[n])return;
+ const session_name=prompt("Nama sesi:","Sesi 1");if(!session_name)return;
+ const starts_at=prompt("Mulai (ISO, contoh 2026-12-16T08:00:00+07:00):");if(!starts_at)return;
+ const ends_at=prompt("Selesai (ISO):");if(!ends_at)return;
+ const token=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,"0")).join("").toUpperCase();
+ const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
+ const token_hash=[...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,"0")).join("");
+ const {error}=await sb.from("exam_portal_sessions").insert({exam_id:exams[n].id,session_name,starts_at,ends_at,token_hash,is_active:true});
+ if(error)alert(error.message);else{alert("Token sesi (catat sekarang, hanya ditampilkan sekali):\n"+token);render();}
+}
+if(!configured)note("Isi URL dan anon key Supabase di config.js sebelum pengujian.");
 })();
