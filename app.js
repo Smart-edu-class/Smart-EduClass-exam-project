@@ -61,8 +61,12 @@ async function render(){
    $("add-question").onclick=addQuestion;
   }else if(page==="exams"){
    const d=await rows("exam_portal_exams");
-   host.innerHTML=shell("Manajemen Ujian","Buat ujian dan atur durasi serta statusnya.",'<button class="primary" id="add-exam">＋ Buat ujian</button>'+table(["Judul","Mapel","Durasi","Status","Aksi"],d,x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.duration_minutes)+' menit</td><td>'+esc(x.status)+'</td><td><button class="outline" data-remove="'+x.id+'" data-table="exam_portal_exams">Hapus</button></td></tr>'));
+   const links=await sb.from("exam_portal_exam_questions").select("exam_id,question_id");
+   if(links.error)throw links.error;
+   const counts={};(links.data||[]).forEach(x=>counts[x.exam_id]=(counts[x.exam_id]||0)+1);
+   host.innerHTML=shell("Manajemen Ujian","Buat ujian, lalu pilih soal dari Bank Soal.",'<button class="primary" id="add-exam">＋ Buat ujian</button>'+table(["Judul","Mapel","Durasi","Status","Jumlah soal","Aksi"],d,x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.duration_minutes)+' menit</td><td>'+esc(x.status)+'</td><td>'+ (counts[x.id]||0)+'</td><td><button class="outline" data-assign-exam="'+x.id+'">Pilih soal</button> <button class="outline" data-remove="'+x.id+'" data-table="exam_portal_exams">Hapus</button></td></tr>'));
    $("add-exam").onclick=addExam;
+   host.querySelectorAll("[data-assign-exam]").forEach(b=>b.onclick=()=>assignQuestions(b.dataset.assignExam,d.find(x=>x.id===b.dataset.assignExam)));
   }else if(page==="participants"){
    const d=await rows("exam_portal_participants");
    host.innerHTML=shell("Peserta","Daftarkan nomor peserta dan nama siswa.",'<button class="primary" id="add-participant">＋ Tambah peserta</button>'+table(["Nomor","Nama","Kelas","Aktif"],d,x=>'<tr><td>'+esc(x.participant_number)+'</td><td>'+esc(x.full_name)+'</td><td>'+esc(x.class_label)+'</td><td>'+ (x.is_active?"Ya":"Tidak")+'</td></tr>'));
@@ -93,6 +97,28 @@ async function addExam(){
  const description=prompt("Deskripsi (opsional):")||"";
  const {error}=await sb.from("exam_portal_exams").insert({owner_user_id:(await sb.auth.getUser()).data.user.id,title,subject,duration_minutes,description,status:"draft",show_result:false});
  if(error)alert(error.message);else render();
+}
+async function assignQuestions(examId,exam){
+ const {data:questions,error}=await sb.from("exam_portal_questions").select("id,question_text,question_type,points").order("created_at",{ascending:true});
+ if(error)return alert("Gagal memuat Bank Soal: "+error.message);
+ if(!questions||!questions.length)return alert("Bank Soal masih kosong. Buat soal terlebih dahulu.");
+ const {data:linked,error:linkError}=await sb.from("exam_portal_exam_questions").select("question_id,question_order").eq("exam_id",examId);
+ if(linkError)return alert("Gagal memuat soal yang sudah dipilih: "+linkError.message);
+ const existing=new Set((linked||[]).map(x=>x.question_id));
+ const choices=questions.map((q,i)=>(i+1)+". "+q.question_text+" ["+q.question_type+", "+q.points+" poin]"+(existing.has(q.id)?" — SUDAH DIPILIH":"")).join("\\n");
+ const raw=prompt("Ujian: "+(exam?.title||"")+
+  "\\nMasukkan nomor soal dipisahkan koma. Contoh: 1,3,4. Soal yang sudah dipilih akan dilewati.\\n\\n"+choices);
+ if(!raw)return;
+ const numbers=[...new Set(raw.split(",").map(x=>Number(x.trim())).filter(Number.isInteger))];
+ if(!numbers.length||numbers.some(n=>n<1||n>questions.length))return alert("Nomor soal tidak valid. Coba lagi.");
+ const selected=numbers.map(n=>questions[n-1]).filter(q=>!existing.has(q.id));
+ if(!selected.length)return alert("Semua soal yang dipilih sudah ada di ujian ini.");
+ const nextOrder=Math.max(0,...(linked||[]).map(x=>Number(x.question_order)||0));
+ const payload=selected.map((q,i)=>({exam_id:examId,question_id:q.id,question_order:nextOrder+i+1}));
+ const {error:insertError}=await sb.from("exam_portal_exam_questions").insert(payload);
+ if(insertError)return alert("Gagal menambahkan soal: "+insertError.message);
+ alert("Berhasil menambahkan "+selected.length+" soal ke ujian.");
+ await render();
 }
 async function addParticipant(){
  const participant_number=prompt("Nomor peserta:");if(!participant_number)return;const full_name=prompt("Nama lengkap:");if(!full_name)return;const class_label=prompt("Kelas:")||"";
