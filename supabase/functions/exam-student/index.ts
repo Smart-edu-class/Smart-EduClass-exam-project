@@ -156,7 +156,7 @@ Deno.serve(async req => {
     }
     return json({error:"Aksi tidak dikenal."},400);
   } catch(e) {
-    console.error("exam_student_unhandled_error", {message:e instanceof Error?e.message:String(e), stack:e instanceof Error?e.stack:undefined});
+    console.error("exam_student_unhandled_error", JSON.stringify(e, e && typeof e === "object" ? Object.getOwnPropertyNames(e) : undefined));
     return json({error:e instanceof Error?e.message:"Terjadi kesalahan server."},500);
   }
 });
