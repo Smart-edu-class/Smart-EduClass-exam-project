@@ -3,7 +3,7 @@
 const cfg=window.EXAM_PORTAL_CONFIG||{},$=id=>document.getElementById(id);
 const configured=cfg.SUPABASE_URL&&cfg.SUPABASE_ANON_KEY&&!String(cfg.SUPABASE_URL).includes("TEMPEL_")&&!String(cfg.SUPABASE_ANON_KEY).includes("TEMPEL_");
 const sb=configured&&window.supabase?window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY):null;
-let actor=null,page="overview",ticket=null,preTicket=null,examState=null,examTimer=null,submitting=false;
+let actor=null,page="overview",ticket=null,preTicket=null,examState=null,examTimer=null,submitting=false,pendingSaves=new Set();
 const note=(s,ok=false)=>{ $("notice").textContent=s;$("notice").style.color=ok?"#16804a":"#b54747"; };
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const menus={admin:[["overview","Ringkasan"],["questions","Bank Soal"],["exams","Manajemen Ujian"],["participants","Peserta"],["sessions","Sesi & Token"],["results","Hasil Ujian"]],guru:[["overview","Ringkasan"],["questions","Bank Soal"],["exams","Ujian Saya"],["sessions","Sesi & Token"],["results","Hasil Ujian"]]};
