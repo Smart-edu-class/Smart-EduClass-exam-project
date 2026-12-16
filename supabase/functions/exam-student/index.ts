@@ -1,60 +1,133 @@
-// Starter endpoint. Student identity is verified using participant number + session token.
-// Store only a SHA-256 token hash in exam_portal_sessions.token_hash.
-// Never expose SUPABASE_SERVICE_ROLE_KEY to the browser.
+// Secure student exam endpoint. Answer keys stay on the server.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const cors = {
-  "Access-Control-Allow-Origin": "*", // Restrict to the final GitHub Pages domain before production.
+  "Access-Control-Allow-Origin": "https://smart-edu-class.github.io",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const json = (body: unknown, status=200) =>
   new Response(JSON.stringify(body), {status, headers:{...cors,"Content-Type":"application/json"}});
 const sha256 = async (s:string) => {
-  const data = new TextEncoder().encode(s);
-  const hash = await crypto.subtle.digest("SHA-256",data);
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));
   return [...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,"0")).join("");
 };
+const b64 = (bytes:Uint8Array) => btoa(String.fromCharCode(...bytes));
+async function sign(payload:string,secret:string) {
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  return b64(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(payload))));
+}
+async function verifyTicket(ticket:string,secret:string) {
+  const parts=ticket.split(".");
+  if(parts.length!==2) throw new Error("Tiket ujian tidak valid. Silakan login kembali.");
+  const [payload,signature]=parts;
+  const expected=await sign(payload,secret);
+  if(signature.length!==expected.length) throw new Error("Tiket ujian tidak valid.");
+  let diff=0;for(let i=0;i<signature.length;i++)diff|=signature.charCodeAt(i)^expected.charCodeAt(i);
+  if(diff!==0) throw new Error("Tiket ujian tidak valid.");
+  let claims:any;
+  try{claims=JSON.parse(atob(payload));}catch{throw new Error("Tiket ujian rusak.");}
+  if(!claims.participant_id||!claims.session_id||!claims.attempt_id||Date.now()>claims.exp) throw new Error("Tiket ujian kedaluwarsa.");
+  return claims;
+}
+function deadlineOf(startedAt:string,duration:number,sessionEnd:string) {
+  return Math.min(new Date(startedAt).getTime()+duration*60000,new Date(sessionEnd).getTime());
+}
 
 Deno.serve(async req => {
   if(req.method==="OPTIONS") return new Response("ok",{headers:cors});
   if(req.method!=="POST") return json({error:"Method not allowed"},405);
   try {
-    const url=Deno.env.get("SUPABASE_URL")!;
-    const key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const secret=Deno.env.get("EXAM_PORTAL_TICKET_SECRET");
+    const url=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),secret=Deno.env.get("EXAM_PORTAL_TICKET_SECRET");
     if(!url||!key||!secret||secret.length<32) return json({error:"Server secrets belum dikonfigurasi."},500);
     const db=createClient(url,key);
     const body=await req.json();
-    if(body.action!=="start") return json({error:"Aksi belum tersedia pada starter ini."},400);
-    const participantNumber=String(body.participant_number||"").trim();
-    const token=String(body.token||"").trim();
-    if(!participantNumber||!token) return json({error:"Nomor peserta dan token wajib diisi."},400);
+    if(body.action==="start") {
+      const participantNumber=String(body.participant_number||"").trim(),token=String(body.token||"").trim();
+      if(!participantNumber||!token) return json({error:"Nomor peserta dan token wajib diisi."},400);
+      const tokenHash=await sha256(token);
+      const {data:participant,error:pErr}=await db.from("exam_portal_participants")
+        .select("id,participant_number,full_name,class_label,is_active")
+        .eq("participant_number",participantNumber).maybeSingle();
+      if(pErr||!participant||!participant.is_active) return json({error:"Data peserta tidak ditemukan atau tidak aktif."},401);
+      const now=new Date().toISOString();
+      const {data:session,error:sErr}=await db.from("exam_portal_sessions")
+        .select("id,exam_id,session_name,token_hash,starts_at,ends_at,is_active")
+        .eq("token_hash",tokenHash).eq("is_active",true).lte("starts_at",now).gte("ends_at",now).maybeSingle();
+      if(sErr||!session) return json({error:"Token salah atau sesi belum/tidak sedang aktif."},401);
+      const {data:exam,error:eErr}=await db.from("exam_portal_exams")
+        .select("id,title,description,subject,duration_minutes,status")
+        .eq("id",session.exam_id).eq("status","published").single();
+      if(eErr||!exam) return json({error:"Ujian belum diterbitkan atau tidak tersedia."},400);
+      const {data:attempt,error:aErr}=await db.rpc("exam_portal_create_attempt",{p_session_id:session.id,p_participant_id:participant.id});
+      if(aErr) return json({error:aErr.message},400);
+      const payload=btoa(JSON.stringify({participant_id:participant.id,session_id:session.id,attempt_id:attempt,exp:Date.now()+4*60*60*1000}));
+      return json({ok:true,participant:{full_name:participant.full_name,participant_number:participant.participant_number,class_label:participant.class_label},exam,session:{session_name:session.session_name,starts_at:session.starts_at,ends_at:session.ends_at},attempt_id:attempt,ticket:payload+"."+await sign(payload,secret)});
+    }
 
-    const tokenHash=await sha256(token);
-    const {data:participant,error:pErr}=await db.from("exam_portal_participants")
-      .select("id,participant_number,full_name,is_active")
-      .eq("participant_number",participantNumber).maybeSingle();
-    if(pErr||!participant||participant.is_active===false) return json({error:"Data peserta tidak ditemukan atau tidak aktif."},401);
+    const claims=await verifyTicket(String(body.ticket||""),secret);
+    const {data:attempt,error:aErr}=await db.from("exam_portal_attempts").select("id,session_id,participant_id,started_at,submitted_at,status,objective_score,essay_score,total_score")
+      .eq("id",claims.attempt_id).eq("session_id",claims.session_id).eq("participant_id",claims.participant_id).single();
+    if(aErr||!attempt) return json({error:"Percobaan ujian tidak ditemukan."},401);
+    const {data:session,error:sErr}=await db.from("exam_portal_sessions").select("id,exam_id,ends_at,is_active").eq("id",attempt.session_id).single();
+    if(sErr||!session) return json({error:"Sesi ujian tidak ditemukan."},400);
+    const {data:exam,error:eErr}=await db.from("exam_portal_exams").select("id,title,description,subject,duration_minutes,show_result").eq("id",session.exam_id).single();
+    if(eErr||!exam) return json({error:"Data ujian tidak ditemukan."},400);
+    const deadline=deadlineOf(attempt.started_at,Number(exam.duration_minutes),session.ends_at);
+    const finish=async()=>{
+      if(attempt.status==="submitted") return {objective_score:attempt.objective_score,essay_score:attempt.essay_score,total_score:attempt.total_score};
+      const {data:questions,error:qErr}=await db.from("exam_portal_exam_questions").select("question_id").eq("exam_id",exam.id);
+      if(qErr) throw qErr;
+      const ids=(questions||[]).map((x:any)=>x.question_id);
+      const {data:keys,error:kErr}=ids.length?await db.from("exam_portal_questions").select("id,question_type,answer_key,points").in("id",ids):{data:[],error:null};
+      if(kErr) throw kErr;
+      const {data:answers,error:ansErr}=await db.from("exam_portal_answers").select("question_id,answer_text").eq("attempt_id",attempt.id);
+      if(ansErr) throw ansErr;
+      const answerMap=new Map((answers||[]).map((x:any)=>[x.question_id,String(x.answer_text||"").trim().toUpperCase()]));
+      let objective=0;
+      for(const q of keys||[]) if(q.question_type==="multiple_choice"&&answerMap.get(q.id)===String(q.answer_key||"").trim().toUpperCase()) objective+=Number(q.points)||0;
+      const {error:uErr}=await db.from("exam_portal_attempts").update({status:"submitted",submitted_at:new Date().toISOString(),objective_score:objective,essay_score:0,total_score:objective}).eq("id",attempt.id).eq("status","in_progress");
+      if(uErr) throw uErr;
+      return {objective_score:objective,essay_score:0,total_score:objective};
+    };
 
-    const now=new Date().toISOString();
-    const {data:session,error:sErr}=await db.from("exam_portal_sessions")
-      .select("id,exam_id,token_hash,starts_at,ends_at,is_active")
-      .eq("token_hash",tokenHash).eq("is_active",true)
-      .lte("starts_at",now).gte("ends_at",now).maybeSingle();
-    if(sErr||!session) return json({error:"Token salah atau sesi belum/tidak sedang aktif."},401);
+    if(body.action==="load") {
+      if(attempt.status==="submitted") return json({ok:true,submitted:true,exam,deadline,score: {objective_score:attempt.objective_score,essay_score:attempt.essay_score,total_score:attempt.total_score}});
+      if(Date.now()>=deadline){const score=await finish();return json({ok:true,submitted:true,auto_submitted:true,exam,deadline,score});}
+      const {data:links,error:lErr}=await db.from("exam_portal_exam_questions").select("question_id,question_order").eq("exam_id",exam.id).order("question_order",{ascending:true});
+      if(lErr) throw lErr;
+      const ids=(links||[]).map((x:any)=>x.question_id);
+      const {data:questions,error:qErr}=ids.length?await db.from("exam_portal_questions").select("id,question_type,question_text,image_url,options,points").in("id",ids):{data:[],error:null};
+      if(qErr) throw qErr;
+      const qMap=new Map((questions||[]).map((q:any)=>[q.id,q]));
+      const ordered=(links||[]).map((x:any)=>qMap.get(x.question_id)).filter(Boolean);
+      const {data:answers,error:ansErr}=await db.from("exam_portal_answers").select("question_id,answer_text,is_marked_for_review").eq("attempt_id",attempt.id);
+      if(ansErr) throw ansErr;
+      return json({ok:true,submitted:false,exam,deadline,questions:ordered,answers:answers||[]});
+    }
 
-    const {data:attempt,error:aErr}=await db.rpc("exam_portal_create_attempt",{
-      p_session_id:session.id,p_participant_id:participant.id
-    });
-    if(aErr) return json({error:"Tidak dapat membuat percobaan ujian.",detail:aErr.message},400);
+    if(body.action==="save") {
+      if(attempt.status!=="in_progress") return json({error:"Ujian sudah dikumpulkan."},409);
+      if(Date.now()>=deadline){const score=await finish();return json({ok:true,submitted:true,auto_submitted:true,score});}
+      const questionId=String(body.question_id||""),answerText=String(body.answer_text??"").slice(0,20000),marked=body.is_marked_for_review===true;
+      const {data:link,error:linkErr}=await db.from("exam_portal_exam_questions").select("question_id").eq("exam_id",exam.id).eq("question_id",questionId).maybeSingle();
+      if(linkErr||!link) return json({error:"Soal tidak termasuk dalam ujian ini."},400);
+      const {data:question,error:qErr}=await db.from("exam_portal_questions").select("question_type,options").eq("id",questionId).single();
+      if(qErr||!question) return json({error:"Soal tidak ditemukan."},400);
+      if(question.question_type==="multiple_choice"&&!["A","B","C","D"].includes(answerText.toUpperCase())) return json({error:"Pilihan jawaban tidak valid."},400);
+      const row={answer_text:answerText,is_marked_for_review:marked,saved_at:new Date().toISOString()};
+      const {data:old,error:oldErr}=await db.from("exam_portal_answers").select("id").eq("attempt_id",attempt.id).eq("question_id",questionId).maybeSingle();
+      if(oldErr) throw oldErr;
+      const write=old?await db.from("exam_portal_answers").update(row).eq("id",old.id):await db.from("exam_portal_answers").insert({attempt_id:attempt.id,question_id:questionId,...row});
+      if(write.error) throw write.error;
+      return json({ok:true,saved_at:row.saved_at});
+    }
 
-    const payload=btoa(JSON.stringify({participant_id:participant.id,session_id:session.id,attempt_id:attempt,exp:Date.now()+4*60*60*1000}));
-    const enc=new TextEncoder();
-    const cryptoKey=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-    const sig=await crypto.subtle.sign("HMAC",cryptoKey,enc.encode(payload));
-    const signature=btoa(String.fromCharCode(...new Uint8Array(sig)));
-    return json({ok:true,participant_name:participant.full_name,attempt_id:attempt,ticket:payload+"."+signature});
+    if(body.action==="submit") {
+      const score=await finish();
+      return json({ok:true,submitted:true,score});
+    }
+    return json({error:"Aksi tidak dikenal."},400);
   } catch(e) {
     return json({error:e instanceof Error?e.message:"Terjadi kesalahan server."},500);
   }
