@@ -1,0 +1,2 @@
+[functions.exam-student]
+verify_jwt = false
