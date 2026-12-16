@@ -61,7 +61,14 @@ Deno.serve(async req => {
       const {data:session,error:sErr}=await db.from("exam_portal_sessions")
         .select("id,exam_id,session_name,token_hash,starts_at,ends_at,is_active")
         .eq("token_hash",tokenHash).eq("is_active",true).lte("starts_at",now).gte("ends_at",now).maybeSingle();
-      if(sErr||!session) return json({error:"Token salah atau sesi belum/tidak sedang aktif."},401);
+      if(sErr) {
+        console.error("session_lookup_failed", {message:sErr.message, code:sErr.code, details:sErr.details, hint:sErr.hint});
+        return json({error:"Terjadi gangguan saat memeriksa sesi. Periksa log pengelola."},500);
+      }
+      if(!session) {
+        console.warn("session_not_found_or_inactive", {found:false});
+        return json({error:"Token salah atau sesi belum/tidak sedang aktif."},401);
+      }
       const {data:exam,error:eErr}=await db.from("exam_portal_exams")
         .select("id,title,description,subject,duration_minutes,status")
         .eq("id",session.exam_id).eq("status","published").single();
