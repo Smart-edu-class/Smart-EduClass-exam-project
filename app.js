@@ -131,18 +131,21 @@ async function render(){
    const links=await sb.from("exam_portal_exam_questions").select("exam_id,question_id");
    if(links.error)throw links.error;
    const counts={};(links.data||[]).forEach(x=>counts[x.exam_id]=(counts[x.exam_id]||0)+1);
-   host.innerHTML=shell("Manajemen Ujian","Buat ujian, lalu pilih soal dari Bank Soal.",'<button class="primary" id="add-exam">＋ Buat ujian</button>'+table(["Judul","Mapel","Durasi","Status","Jumlah soal","Aksi"],d,x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.duration_minutes)+' menit</td><td>'+esc(x.status)+'</td><td>'+ (counts[x.id]||0)+'</td><td><button class="outline" data-assign-exam="'+x.id+'">Pilih soal</button> <button class="outline" data-remove="'+x.id+'" data-table="exam_portal_exams">Hapus</button></td></tr>'));
+   host.innerHTML=shell("Manajemen Ujian","Tambahkan soal, lalu terbitkan agar peserta dapat masuk.",'<button class="primary" id="add-exam">＋ Buat ujian</button>'+table(["Judul","Mapel","Durasi","Status","Jumlah soal","Aksi"],d,x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.subject)+'</td><td>'+esc(x.duration_minutes)+' menit</td><td>'+(x.status==="published"?'<span class="status-pill">TERBIT</span>':'DRAFT')+'</td><td>'+(counts[x.id]||0)+'</td><td><button class="outline" data-assign-exam="'+x.id+'">Pilih soal</button> '+(x.status==="draft"?'<button class="primary" data-publish-exam="'+x.id+'">Terbitkan</button>':'')+' <button class="outline" data-remove="'+x.id+'" data-table="exam_portal_exams">Hapus</button></td></tr>'));
    $("add-exam").onclick=addExam;
    host.querySelectorAll("[data-assign-exam]").forEach(b=>b.onclick=()=>assignQuestions(b.dataset.assignExam,d.find(x=>x.id===b.dataset.assignExam)));
+   host.querySelectorAll("[data-publish-exam]").forEach(b=>b.onclick=()=>publishExam(b.dataset.publishExam,counts[b.dataset.publishExam]||0));
   }else if(page==="participants"){
    const d=await rows("exam_portal_participants");
    host.innerHTML=shell("Peserta","Daftarkan nomor peserta dan nama siswa.",'<button class="primary" id="add-participant">＋ Tambah peserta</button>'+table(["Nomor","Nama","Kelas","Aktif"],d,x=>'<tr><td>'+esc(x.participant_number)+'</td><td>'+esc(x.full_name)+'</td><td>'+esc(x.class_label)+'</td><td>'+ (x.is_active?"Ya":"Tidak")+'</td></tr>'));
    $("add-participant").onclick=addParticipant;
   }else if(page==="sessions"){
    const d=await rows("exam_portal_sessions");
-   const exams=await rows("exam_portal_exams","id,title");
-   host.innerHTML=shell("Sesi & Token","Buat token akses untuk jadwal ujian.",'<button class="primary" id="add-session">＋ Buat sesi</button>'+table(["Nama sesi","ID ujian","Mulai","Selesai","Aktif"],d,x=>'<tr><td>'+esc(x.session_name)+'</td><td>'+esc(x.exam_id)+'</td><td>'+esc(x.starts_at)+'</td><td>'+esc(x.ends_at)+'</td><td>'+(x.is_active?"Ya":"Tidak")+'</td></tr>'));
-   $("add-session").onclick=()=>addSession(exams);
+   const exams=await rows("exam_portal_exams","id,title,status");
+   const published=exams.filter(x=>x.status==="published");
+   const examNames=Object.fromEntries(exams.map(x=>[x.id,x.title]));
+   host.innerHTML=shell("Sesi & Token","Buat token untuk ujian yang sudah diterbitkan. Waktu awal otomatis dibuat aktif selama 2 jam.",'<button class="primary" id="add-session">＋ Buat sesi</button>'+table(["Nama sesi","Ujian","Mulai","Selesai","Aktif"],d,x=>'<tr><td>'+esc(x.session_name)+'</td><td>'+esc(examNames[x.exam_id]||"Ujian")+'</td><td>'+esc(new Date(x.starts_at).toLocaleString("id-ID"))+'</td><td>'+esc(new Date(x.ends_at).toLocaleString("id-ID"))+'</td><td>'+(x.is_active?"Ya":"Tidak")+'</td></tr>'));
+   $("add-session").onclick=()=>addSession(published);
   }else if(page==="results"){
    const d=await rows("exam_portal_attempts");
    host.innerHTML=shell("Hasil Ujian","Pantau percobaan dan nilai peserta.",table(["Peserta ID","Percobaan","Status","Objektif","Esai","Total"],d,x=>'<tr><td>'+esc(x.participant_id)+'</td><td>'+esc(x.id)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.objective_score)+'</td><td>'+esc(x.essay_score)+'</td><td>'+esc(x.total_score)+'</td></tr>'));
@@ -195,10 +198,18 @@ async function addQuestion(){
  }
 }
 async function addExam(){
- const title=prompt("Judul ujian:");if(!title)return;const subject=prompt("Mata pelajaran:")||"Umum",duration_minutes=Number(prompt("Durasi (menit):","60")||60);
+ const title=prompt("Judul ujian:");if(!title)return;const subject=prompt("Mata pelajaran:")||"Umum",duration_minutes=Number(prompt("Durasi (menit):","10")||10);
+ if(!Number.isInteger(duration_minutes)||duration_minutes<1||duration_minutes>600)return alert("Durasi harus 1 sampai 600 menit.");
  const description=prompt("Deskripsi (opsional):")||"";
- const {error}=await sb.from("exam_portal_exams").insert({owner_user_id:(await sb.auth.getUser()).data.user.id,title,subject,duration_minutes,description,status:"draft",show_result:false});
- if(error)alert(error.message);else render();
+ const {data:userData,error:userError}=await sb.auth.getUser();if(userError||!userData.user)return alert("Sesi login berakhir. Login kembali.");
+ const {error}=await sb.from("exam_portal_exams").insert({owner_user_id:userData.user.id,title,subject,duration_minutes,description,status:"draft",show_result:false});
+ if(error)alert(error.message);else await render();
+}
+async function publishExam(examId,questionCount){
+ if(questionCount<1)return alert("Tambahkan minimal satu soal sebelum menerbitkan ujian.");
+ if(!confirm("Terbitkan ujian ini? Peserta dengan token sesi aktif dapat mulai mengerjakan."))return;
+ const {error}=await sb.from("exam_portal_exams").update({status:"published"}).eq("id",examId).eq("status","draft");
+ if(error)alert("Gagal menerbitkan ujian: "+error.message);else{alert("Ujian berhasil diterbitkan.");await render();}
 }
 async function assignQuestions(examId,exam){
  const {data:questions,error}=await sb.from("exam_portal_questions").select("id,question_text,question_type,points").order("created_at",{ascending:true});
@@ -228,16 +239,19 @@ async function addParticipant(){
  if(error)alert(error.message);else render();
 }
 async function addSession(exams){
- if(!exams.length)return alert("Buat ujian terlebih dahulu.");
- const choices=exams.map((x,i)=>(i+1)+". "+x.title).join("\n"),n=Number(prompt("Pilih nomor ujian:\n"+choices,"1"))-1;if(!exams[n])return;
- const session_name=prompt("Nama sesi:","Sesi 1");if(!session_name)return;
- const starts_at=prompt("Mulai (ISO, contoh 2026-12-16T08:00:00+07:00):");if(!starts_at)return;
- const ends_at=prompt("Selesai (ISO):");if(!ends_at)return;
+ if(!exams.length)return alert("Belum ada ujian berstatus TERBIT. Terbitkan ujian terlebih dahulu.");
+ const choices=exams.map((x,i)=>(i+1)+". "+x.title).join("\n"),n=Number(prompt("Pilih ujian yang sudah diterbitkan:\n"+choices,"1"))-1;if(!exams[n])return;
+ const session_name=prompt("Nama sesi:","Sesi Uji Coba");if(!session_name)return;
+ const now=Date.now(),defaultStart=new Date(now-5*60*1000).toISOString(),defaultEnd=new Date(now+2*60*60*1000).toISOString();
+ const starts_at=prompt("Waktu mulai (ISO 8601). Default: langsung aktif",defaultStart);if(!starts_at)return;
+ const ends_at=prompt("Waktu selesai (ISO 8601). Default: 2 jam dari sekarang",defaultEnd);if(!ends_at)return;
+ const startMs=Date.parse(starts_at),endMs=Date.parse(ends_at);
+ if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)return alert("Waktu sesi tidak valid. Pastikan waktu selesai setelah waktu mulai.");
  const token=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,"0")).join("").toUpperCase();
  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
  const token_hash=[...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,"0")).join("");
- const {error}=await sb.from("exam_portal_sessions").insert({exam_id:exams[n].id,session_name,starts_at,ends_at,token_hash,is_active:true});
- if(error)alert(error.message);else{alert("Token sesi (catat sekarang, hanya ditampilkan sekali):\n"+token);render();}
+ const {error}=await sb.from("exam_portal_sessions").insert({exam_id:exams[n].id,session_name,starts_at:new Date(startMs).toISOString(),ends_at:new Date(endMs).toISOString(),token_hash,is_active:true});
+ if(error)alert("Gagal membuat sesi: "+error.message);else{alert("Sesi berhasil dibuat. CATAT TOKEN INI, karena hanya ditampilkan sekali:\\n\\n"+token);await render();}
 }
 if(!configured)note("Isi URL dan anon key Supabase di config.js sebelum pengujian.");
 })();
