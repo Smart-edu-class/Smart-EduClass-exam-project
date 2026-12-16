@@ -87,14 +87,24 @@ function renderExam(){
 }
 async function saveStudentAnswer(questionId,answerText,marked){
  const status=$("save-status");if(status)status.textContent="Menyimpan jawaban...";
- try{await studentRequest("save",{question_id:questionId,answer_text:answerText,is_marked_for_review:marked});if(status)status.textContent="Jawaban tersimpan.";}
- catch(e){if(status)status.textContent="Gagal menyimpan: "+e.message;if(/waktu|dikumpulkan|submit/i.test(e.message))finishExam(true);}
+ const task=(async()=>{
+  try{
+   await studentRequest("save",{question_id:questionId,answer_text:answerText,is_marked_for_review:marked});
+   if(status)status.textContent="Jawaban tersimpan.";
+  }catch(e){
+   if(status)status.textContent="Gagal menyimpan: "+e.message;
+   if(/waktu|dikumpulkan|submit/i.test(e.message))finishExam(true);
+   throw e;
+  }
+ })();
+ pendingSaves.add(task);
+ try{await task;}catch(e){}finally{pendingSaves.delete(task);}
 }
 async function finishExam(auto){
  if(submitting||!ticket)return;submitting=true;
  if(examTimer){clearInterval(examTimer);examTimer=null;}
  const btn=$("submit-exam");if(btn){btn.disabled=true;btn.textContent="Mengumpulkan...";}
- try{const d=await studentRequest("submit");showSubmitted(d,auto||d.auto_submitted);}
+ try{if(pendingSaves.size)await Promise.allSettled([...pendingSaves]);const d=await studentRequest("submit");showSubmitted(d,auto||d.auto_submitted);}
  catch(e){submitting=false;alert("Gagal mengumpulkan: "+e.message);if(Date.now()<examState.deadline)startExamTimer();}
 }
 function showSubmitted(data,auto=false){
