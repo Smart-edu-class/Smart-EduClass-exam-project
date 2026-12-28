@@ -24,3 +24,5 @@
  #exam-content [data-q]{min-width:38px!important;padding:9px!important}
  #exam-content textarea{min-height:130px}
 }
+
+.result-manager-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;margin:18px 0}.result-manager-card select{padding:9px;border:1px solid #dce4ef;border-radius:8px;background:white;color:var(--ink)}.result-manager-card .primary,.result-manager-card .outline{width:auto;margin:12px 8px 0 0}
