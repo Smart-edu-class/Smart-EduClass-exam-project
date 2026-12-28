@@ -158,8 +158,15 @@ async function render(){
    host.innerHTML=shell("Sesi & Token","Buat token untuk ujian yang sudah diterbitkan. Waktu awal otomatis dibuat aktif selama 2 jam.",'<button class="primary" id="add-session">＋ Buat sesi</button>'+table(["Nama sesi","Ujian","Mulai","Selesai","Aktif"],d,x=>'<tr><td>'+esc(x.session_name)+'</td><td>'+esc(examNames[x.exam_id]||"Ujian")+'</td><td>'+esc(new Date(x.starts_at).toLocaleString("id-ID"))+'</td><td>'+esc(new Date(x.ends_at).toLocaleString("id-ID"))+'</td><td>'+(x.is_active?"Ya":"Tidak")+'</td></tr>'));
    $("add-session").onclick=()=>addSession(published);
   }else if(page==="results"){
-   const d=await rows("exam_portal_attempts");
-   host.innerHTML=shell("Hasil Ujian","Pantau percobaan dan nilai peserta.",table(["Peserta ID","Percobaan","Status","Objektif","Esai","Total"],d,x=>'<tr><td>'+esc(x.participant_id)+'</td><td>'+esc(x.id)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.objective_score)+'</td><td>'+esc(x.essay_score)+'</td><td>'+esc(x.total_score)+'</td></tr>'));
+   const [attempts,sessions,exams,participants]=await Promise.all([rows("exam_portal_attempts"),rows("exam_portal_sessions"),rows("exam_portal_exams"),rows("exam_portal_participants")]);
+   const sessionMap=Object.fromEntries(sessions.map(x=>[x.id,x]));
+   const examMap=Object.fromEntries(exams.map(x=>[x.id,x]));
+   const participantMap=Object.fromEntries(participants.map(x=>[x.id,x]));
+   const groups=exams.map(ex=>({exam:ex,items:attempts.filter(a=>sessions.some(s=>s.id===a.session_id&&s.exam_id===ex.id))})).filter(g=>g.items.length);
+   host.innerHTML=shell("Hasil Ujian CBT","Periksa nilai, tentukan status peserta, lalu terbitkan hasil untuk website publik.",
+    groups.map(g=>'<section class="result-manager-card"><h3>'+esc(g.exam.title)+'</h3><p class="muted">'+g.items.length+' percobaan · Publikasi: '+(g.exam.show_result?'SUDAH TERBIT':'BELUM TERBIT')+'</p>'+table(["Nomor peserta","Nama","Kelas","Ruang","Status ujian","Nilai CBT","Keputusan"],g.items,a=>{const p=participantMap[a.participant_id]||{};return '<tr><td>'+esc(p.participant_number||"-")+'</td><td>'+esc(p.full_name||"-")+'</td><td>'+esc(p.class_label||"-")+'</td><td>'+esc(p.room_label||"-")+'</td><td>'+esc(a.status)+'</td><td>'+esc(a.total_score??"-")+'</td><td><select data-outcome="'+a.id+'"><option value="">Belum ditentukan</option><option value="lolos" '+(a.outcome==="lolos"?"selected":"")+'>LOLOS</option><option value="tidak_lolos" '+(a.outcome==="tidak_lolos"?"selected":"")+'>TIDAK LOLOS</option></select></td></tr>'})+'<button class="primary" data-save-results="'+g.exam.id+'">Simpan keputusan</button> <button class="'+(g.exam.show_result?'outline':'primary')+'" data-publish-results="'+g.exam.id+'" data-published="'+(g.exam.show_result?'1':'0')+'">'+(g.exam.show_result?'Tarik publikasi':'Terbitkan hasil')+'</button></section>').join("")||'<div class="notice-box">Belum ada percobaan ujian.</div>');
+   host.querySelectorAll("[data-save-results]").forEach(b=>b.onclick=async()=>{const examId=b.dataset.saveResults;const related=attempts.filter(a=>sessions.some(s=>s.id===a.session_id&&s.exam_id===examId));for(const a of related){const value=host.querySelector('[data-outcome="'+a.id+'"]').value;const {error}=await sb.from("exam_portal_attempts").update({outcome:value||null}).eq("id",a.id);if(error)return alert("Gagal menyimpan keputusan: "+error.message);}alert("Keputusan peserta berhasil disimpan.");});
+   host.querySelectorAll("[data-publish-results]").forEach(b=>b.onclick=async()=>{const examId=b.dataset.publishResults;const publish=b.dataset.published!=="1";if(publish&&!confirm("Terbitkan hasil ujian ini? Pastikan semua keputusan peserta sudah diisi."))return;if(!publish&&!confirm("Tarik publikasi hasil ujian ini?"))return;const {error}=await sb.from("exam_portal_exams").update({show_result:publish}).eq("id",examId);if(error)alert("Gagal mengubah publikasi: "+error.message);else await render();});
   }
   host.querySelectorAll("[data-remove]").forEach(b=>b.onclick=async()=>{if(!confirm("Hapus data ini?"))return;const {error}=await sb.from(b.dataset.table).delete().eq("id",b.dataset.remove);if(error)alert(error.message);else render();});
  }catch(e){host.innerHTML='<div class="notice-box">Gagal memuat data: '+esc(e.message)+'</div>';}
@@ -307,8 +314,8 @@ async function assignQuestions(examId,exam){
  await render();
 }
 async function addParticipant(){
- const participant_number=prompt("Nomor peserta:");if(!participant_number)return;const full_name=prompt("Nama lengkap:");if(!full_name)return;const class_label=prompt("Kelas:")||"";
- const {error}=await sb.from("exam_portal_participants").insert({participant_number,full_name,class_label,is_active:true});
+ const participant_number=prompt("Nomor peserta:");if(!participant_number)return;const full_name=prompt("Nama lengkap:");if(!full_name)return;const class_label=prompt("Kelas:")||"";const room_label=prompt("Ruang:")||"";
+ const {error}=await sb.from("exam_portal_participants").insert({participant_number,full_name,class_label,room_label,is_active:true});
  if(error)alert(error.message);else render();
 }
 async function addSession(exams){
