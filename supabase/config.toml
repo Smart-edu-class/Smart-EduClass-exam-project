@@ -1,2 +1,5 @@
 [functions.exam-student]
 verify_jwt = false
+
+[functions.public-results]
+verify_jwt = false
