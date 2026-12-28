@@ -134,8 +134,9 @@ async function render(){
    host.innerHTML=shell("Ringkasan","Pantau data portal ujian.",'<div class="role-card"><b>'+q.length+'</b> soal · <b>'+e.length+'</b> ujian · <b>'+p.length+'</b> peserta · <b>'+s.length+'</b> sesi · <b>'+a.length+'</b> percobaan</div>');
   }else if(page==="questions"){
    const d=await rows("exam_portal_questions");
-   host.innerHTML=shell("Bank Soal","Tambah dan kelola soal yang dibuat oleh akunmu.",'<button class="primary" id="add-question">＋ Tambah soal</button>'+table(["Soal","Jenis","Poin","Aksi"],d,x=>'<tr><td>'+esc(x.question_text)+'</td><td>'+esc(x.question_type)+'</td><td>'+esc(x.points)+'</td><td><button class="outline" data-remove="'+x.id+'" data-table="exam_portal_questions">Hapus</button></td></tr>'));
+   host.innerHTML=shell("Bank Soal","Tambah dan kelola soal yang dibuat oleh akunmu.",'<button class="primary" id="add-question">＋ Tambah soal</button> <button class="outline" id="import-uts-ipas">Impor 30 Soal UTS IPAS Kelas 4</button>'+table(["Soal","Jenis","Poin","Aksi"],d,x=>'<tr><td>'+esc(x.question_text)+'</td><td>'+esc(x.question_type)+'</td><td>'+esc(x.points)+'</td><td><button class="outline" data-remove="'+x.id+'" data-table="exam_portal_questions">Hapus</button></td></tr>'));
    $("add-question").onclick=addQuestion;
+   $("import-uts-ipas").onclick=importUtsIpas;
   }else if(page==="exams"){
    const d=await rows("exam_portal_exams");
    const links=await sb.from("exam_portal_exam_questions").select("exam_id,question_id");
@@ -162,6 +163,68 @@ async function render(){
   }
   host.querySelectorAll("[data-remove]").forEach(b=>b.onclick=async()=>{if(!confirm("Hapus data ini?"))return;const {error}=await sb.from(b.dataset.table).delete().eq("id",b.dataset.remove);if(error)alert(error.message);else render();});
  }catch(e){host.innerHTML='<div class="notice-box">Gagal memuat data: '+esc(e.message)+'</div>';}
+}
+async function importUtsIpas(){
+ const title="LATIHAN UTS IPAS KELAS 4 – SEMESTER 2 (2026/2027)";
+ if(!confirm("Buat ujian baru berstatus DRAFT berisi 30 soal IPAS kelas 4? Ujian TRYOUT yang sudah ada tidak akan diubah."))return;
+ const {data:userData,error:userError}=await sb.auth.getUser();
+ if(userError||!userData.user)return alert("Sesi login berakhir. Silakan login kembali.");
+ const owner=userData.user.id;
+ const {data:existing,error:checkError}=await sb.from("exam_portal_exams").select("id").eq("owner_user_id",owner).eq("title",title).limit(1);
+ if(checkError)return alert("Gagal memeriksa ujian: "+checkError.message);
+ if(existing&&existing.length)return alert("Ujian dengan judul ini sudah ada. Tidak dibuat ulang agar tidak terjadi soal ganda.");
+ const items=[
+ ["Keberagaman budaya di Indonesia dapat terlihat dari perbedaan ...",["warna bendera setiap daerah","bahasa daerah, rumah adat, dan tarian","bentuk mata semua penduduk","nama hari dalam seminggu"],"B"],
+ ["Sikap yang tepat ketika teman menampilkan tarian daerahnya adalah ...",["menertawakan gerakannya","menganggap budaya sendiri paling baik","menghargai dan memberi apresiasi","meminta teman berhenti"],"C"],
+ ["Rumah adat, pakaian adat, dan lagu daerah merupakan contoh ...",["kekayaan budaya","kebutuhan pokok","alat pembayaran","aturan lalu lintas"],"A"],
+ ["Salah satu cara melestarikan budaya daerah adalah ...",["melupakan bahasa daerah","mempelajari tarian dan lagu daerah","merusak benda bersejarah","menolak kegiatan budaya"],"B"],
+ ["Mengapa kita perlu menghargai perbedaan budaya?",["agar semua budaya menjadi sama","agar tidak perlu berteman","agar tercipta kerukunan dan persatuan","agar budaya tertentu dihilangkan"],"C"],
+ ["Kebutuhan yang harus dipenuhi agar manusia dapat bertahan hidup disebut kebutuhan ...",["tersier","primer","tambahan","hiburan"],"B"],
+ ["Contoh kebutuhan primer adalah ...",["perhiasan mahal","mainan terbaru","makanan, pakaian, dan tempat tinggal","telepon keluaran terbaru"],"C"],
+ ["Keinginan berbeda dengan kebutuhan karena keinginan ...",["harus selalu dipenuhi","tidak selalu harus dipenuhi","selalu lebih penting","hanya dimiliki orang dewasa"],"B"],
+ ["Saat uang saku terbatas, tindakan bijak adalah ...",["membeli semua yang diinginkan","mendahulukan kebutuhan penting","menghabiskan uang untuk jajan","meminjam uang tanpa rencana"],"B"],
+ ["Kegiatan menghasilkan barang atau jasa disebut ...",["konsumsi","distribusi","produksi","transportasi"],"C"],
+ ["Petani menanam padi untuk menghasilkan beras. Kegiatan petani termasuk ...",["produksi","konsumsi","distribusi","promosi"],"A"],
+ ["Kegiatan menyalurkan barang dari produsen kepada konsumen disebut ...",["produksi","distribusi","konsumsi","menabung"],"B"],
+ ["Orang yang menggunakan atau menghabiskan barang dan jasa disebut ...",["produsen","distributor","konsumen","pedagang besar"],"C"],
+ ["Contoh kegiatan konsumsi adalah ...",["nelayan menangkap ikan","pabrik membuat sepatu","sopir mengantar barang ke toko","keluarga makan nasi"],"D"],
+ ["Pedagang membeli sayur dari petani lalu menjualnya di pasar. Pedagang membantu kegiatan ...",["distribusi","produksi","konsumsi","pelestarian"],"A"],
+ ["Pasar menjadi tempat bertemunya penjual dan pembeli untuk ...",["bermain bersama","melakukan kegiatan jual beli","mengadakan upacara","membuat peraturan sekolah"],"B"],
+ ["Alat tukar yang sah untuk melakukan jual beli di Indonesia adalah ...",["dolar","ringgit","rupiah","yen"],"C"],
+ ["Sebelum membeli barang, sebaiknya kita ...",["memeriksa kebutuhan dan harga","membeli barang paling mahal","mengikuti semua keinginan teman","menghabiskan seluruh uang"],"A"],
+ ["Jika harga sebuah barang lebih mahal daripada uang yang kita miliki, sebaiknya ...",["memaksa penjual memberi gratis","mengambil tanpa izin","memilih barang lain sesuai kemampuan","berutang tanpa pertimbangan"],"C"],
+ ["Contoh pekerjaan yang menghasilkan jasa adalah ...",["petani sayur","penjahit baju","guru mengajar murid","pembuat roti"],"C"],
+ ["Aturan dibuat dalam masyarakat agar kehidupan menjadi ...",["kacau","tertib dan aman","bebas tanpa tanggung jawab","penuh perselisihan"],"B"],
+ ["Contoh aturan di sekolah adalah ...",["datang sesuka hati","membuang sampah di kelas","mengikuti pembelajaran dengan tertib","mengganggu teman belajar"],"C"],
+ ["Jika melihat teman kesulitan membawa buku, sikap yang baik adalah ...",["membiarkannya","mengejeknya","membantu sesuai kemampuan","menyembunyikan bukunya"],"C"],
+ ["Hak siswa di sekolah adalah ...",["mendapatkan pembelajaran","merusak fasilitas","mengganggu teman","mengabaikan tugas"],"A"],
+ ["Kewajiban siswa di sekolah adalah ...",["mendapat perlindungan","mematuhi tata tertib sekolah","menggunakan fasilitas sesuka hati","meminta nilai tanpa belajar"],"B"],
+ ["Contoh tanggung jawab terhadap lingkungan adalah ...",["membuang sampah ke sungai","membiarkan keran terbuka","menjaga kebersihan lingkungan","merusak tanaman"],"C"],
+ ["Musyawarah dilakukan untuk ...",["mencari keputusan bersama","memaksakan pendapat sendiri","menentukan pemenang pertengkaran","menghindari semua tanggung jawab"],"A"],
+ ["Saat pendapat kita berbeda dengan hasil musyawarah, sebaiknya kita ...",["marah dan meninggalkan kelompok","menghargai keputusan bersama","mengajak teman bertengkar","menolak menjalankan kesepakatan"],"B"],
+ ["Contoh kerja sama di lingkungan tempat tinggal adalah ...",["kerja bakti membersihkan lingkungan","membiarkan selokan tersumbat","membuang sampah sembarangan","menolak membantu tetangga"],"A"],
+ ["Manfaat menaati aturan dan bekerja sama dalam masyarakat adalah ...",["menimbulkan permusuhan","membuat pekerjaan lebih sulit","tercipta kehidupan yang rukun dan nyaman","membuat orang tidak saling peduli"],"C"]
+ ];
+ const questions=items.map(([question_text,options,answer_key])=>({owner_user_id:owner,question_type:"multiple_choice",question_text,options,answer_key,points:1}));
+ let examId=null,questionIds=[];
+ try{
+  const {data:exam,error:examError}=await sb.from("exam_portal_exams").insert({owner_user_id:owner,title,subject:"IPAS",duration_minutes:60,description:"Latihan UTS IPAS kelas 4 SD semester 2 tahun ajaran 2026/2027. 30 soal pilihan ganda.",status:"draft",show_result:false}).select("id").single();
+  if(examError)throw examError;
+  examId=exam.id;
+  const {data:created,error:questionError}=await sb.from("exam_portal_questions").insert(questions).select("id");
+  if(questionError)throw questionError;
+  questionIds=(created||[]).map(x=>x.id);
+  if(questionIds.length!==30)throw new Error("Jumlah soal yang tersimpan tidak lengkap ("+questionIds.length+"/30).");
+  const links=questionIds.map((question_id,i)=>({exam_id:examId,question_id,question_order:i+1}));
+  const {error:linkError}=await sb.from("exam_portal_exam_questions").insert(links);
+  if(linkError)throw linkError;
+  alert("Berhasil membuat ujian draft dengan 30 soal IPAS. Ujian TRYOUT tidak diubah. Periksa di menu Manajemen Ujian; ujian belum terlihat oleh siswa sampai diterbitkan dan dibuatkan sesi/token.");
+  await render();
+ }catch(e){
+  if(questionIds.length)await sb.from("exam_portal_questions").delete().in("id",questionIds);
+  if(examId)await sb.from("exam_portal_exams").delete().eq("id",examId);
+  alert("Impor belum berhasil: "+(e.message||"Terjadi kesalahan."));
+ }
 }
 async function addQuestion(){
  const type=prompt("Jenis soal: multiple_choice atau essay","multiple_choice");
